@@ -2,7 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {exchange} from '../server/index.js'
 import {PrivateLink} from '../src/private-link.js'
-import {previewDatabase,randomKey,sha} from '../tools/drive-preview.mjs'
+import {previewDatabase,previewDrive,randomKey,sha} from '../tools/drive-preview.mjs'
+
+test('Tunnel preview uses the configured public origin and rejects other browser origins',async t=>{
+  const publicOrigin='https://strada-test.example'
+  const preview=await previewDrive({publicOrigin})
+  t.after(()=>preview.close())
+  const payload={op:'create',room:sha('tunnel-test'),seat:0,key:randomKey(),host:preview.host,
+    setup:{sector:0,sky:0,weather:0,car:0}}
+  for(const [origin,status] of [[publicOrigin,200],['https://other.example',403]]){
+    const response=await fetch(preview.origin+'/api/drive',{method:'POST',
+      headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify(payload)})
+    assert.equal(response.status,status)
+    await response.text()
+  }
+  await assert.rejects(previewDrive({publicOrigin:'http://strada-test.example'}))
+})
 function scene(t){
   const {db,host,env}=previewDatabase()
   t.after(()=>db.close())

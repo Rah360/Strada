@@ -1,4 +1,5 @@
 import {clamp,roadPoint,heading,LENGTH,STAGE,CHUNK} from './route.js'
+import {playerColors} from './player-identity.js'
 
 const TAU=Math.PI*2
 const gold='#ffc353'
@@ -73,9 +74,14 @@ export function compass(canvas,chart){
     for(const t of s.nearby){
       if(!t.active||Math.abs(t.d-d)>564)continue
       const [x,y]=projection(t.d,t.l)
-      c.beginPath();c.arc(x,y,t.remote?4.3:s.competing?3.01:2.33,0,TAU)
-      c.fillStyle=t.wrecked?'#ff643e':t.remote?'#71f1ee':s.competing?'#83ede0':t.sign<0?'#eadfc5':'#fafafa'
+      const named=t.remote&&Number.isInteger(t.seat)
+      c.beginPath();c.arc(x,y,named?6.2:t.remote?4.3:s.competing?3.01:2.33,0,TAU)
+      c.fillStyle=named?playerColors[t.seat]:t.wrecked?'#ff643e':t.remote?'#71f1ee':s.competing?'#83ede0':t.sign<0?'#eadfc5':'#fafafa'
       c.strokeStyle='#12191bec';c.lineWidth=1.37;c.stroke();c.fill()
+      if(named){
+        c.save();c.font='bold 8px Arial';c.textAlign='center';c.textBaseline='middle';c.fillStyle='#101820'
+        c.fillText(String(t.seat+1),x,y+.3);c.restore()
+      }
     }
     if(s.racing&&s.rival&&!s.rival.ended){
       const [x,y]=projection(s.rival.d,s.rival.l)

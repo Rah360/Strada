@@ -9,6 +9,7 @@ import {resolve,sep,extname} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {Readable} from 'node:stream'
 import {exchange} from '../server/index.js'
+import {attachRooms} from '../server/rooms.js'
 
 export const sha=s=>createHash('sha256').update(s).digest('hex')
 export const randomKey=()=>randomBytes(32).toString('base64url')
@@ -24,16 +25,22 @@ export function previewDatabase(host=randomKey()){
 
 const types={'.html':'text/html;charset=utf-8','.css':'text/css;charset=utf-8','.js':'text/javascript;charset=utf-8',
   '.webp':'image/webp','.png':'image/png','.mp3':'audio/mpeg','.svg':'image/svg+xml'}
-export async function previewDrive({port=0,root='dist',now=Date.now}={}){
+export async function previewDrive({port=0,root='dist',now=Date.now,publicOrigin,hostKey}={}){
+  if(hostKey!==undefined&&!/^[A-Za-z0-9_-]{43}$/.test(hostKey))throw Error('Invalid preview host pass.')
+  if(publicOrigin){
+    const parsed=new URL(publicOrigin)
+    if(parsed.protocol!=='https:'||parsed.origin!==publicOrigin)throw Error('PUBLIC_ORIGIN must be an HTTPS origin without a trailing slash.')
+  }
   const files=resolve(root)+sep
-  const {db,host,env}=previewDatabase()
+  const {db,host,env}=previewDatabase(hostKey)
   const server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,origin)
       if(url.origin!==origin)throw Error('Host')
       if(url.pathname==='/api/drive'){
         const data=req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{}
-        const result=await exchange(new Request(url,{method:req.method,headers:req.headers,...data}),env,now())
+        const apiUrl=publicOrigin?new URL(url.pathname+url.search,publicOrigin):url
+        const result=await exchange(new Request(apiUrl,{method:req.method,headers:req.headers,...data}),env,now())
         res.writeHead(result.status,Object.fromEntries(result.headers))
         res.end(await result.text())
         return
@@ -47,10 +54,12 @@ export async function previewDrive({port=0,root='dist',now=Date.now}={}){
   })
   await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok)})
   const origin='http://127.0.0.1:'+server.address().port
-  return {origin,host,db,close(){server.close();server.closeAllConnections();db.close()}}
+  const groups=attachRooms(server,{origin:()=>publicOrigin||origin,host,now})
+  return {origin,host,db,groups,close(){groups.close();server.close();server.closeAllConnections();db.close()}}
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
-  const {origin,host}=await previewDrive({port:5194})
-  console.log('Local preview only. This test access ends when the server closes.')
-  console.log(origin+'/#host='+host)
+  const publicOrigin=process.env.PUBLIC_ORIGIN||undefined
+  const {origin,host}=await previewDrive({port:Number(process.env.PORT||5194),publicOrigin,hostKey:process.env.STRADA_PREVIEW_HOST||undefined})
+  console.log('Temporary five-player preview. This test access ends when the server closes.')
+  console.log((publicOrigin||origin)+'/?players=5#host='+host)
 }

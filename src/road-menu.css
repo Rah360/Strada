@@ -230,3 +230,8 @@
  #overlay:is(.pause,.settings,.controls,.lobby) .panel h1{font-size:25px}
  #overlay.settings .optionHelp{display:none}
 }
+
+.roomRoster{list-style:none;padding:0;margin:12px 0;display:grid;gap:8px}
+.roomRoster li{display:flex;flex-wrap:wrap;gap:6px 14px;padding:9px 0;border-bottom:1px solid #ffffff24}
+.roomRoster li span:last-child{margin-left:auto;color:#ffca60}
+.lobbyBody button:disabled{opacity:.45;cursor:default}

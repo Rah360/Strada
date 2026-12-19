@@ -6,6 +6,7 @@ import {timeToRepair} from './incident.js'
 import {clamp,sections,stageAt,STAGE,LENGTH,finishName,timeStr} from './route.js'
 import {outlinedSpeed,dial,startAngle,sweep} from './instruments.js'
 import {compass} from './navigation.js'
+import {PlayerMarkers} from './player-markers.js'
 export {dial}
 const $=id=>document.getElementById(id)
 const text=(el,v)=>{if(el.textContent!==v)el.textContent=v}
@@ -43,6 +44,7 @@ export class HUD{
           <div class="objectiveTitle"><span id="place"></span><span class="trackRule"><i id="progress"></i></span></div>
           <div class="nextLeg">`+waypoint+`<span id="next"></span><span id="remain">4.0 km</span></div>
           <div id="partner" hidden></div>
+          <ul id="driverRadar" class="driverRadar" aria-label="Other drivers" hidden></ul>
           <div class="now" id="now" role="status"></div>
         </div>
       </div>
@@ -74,6 +76,7 @@ export class HUD{
       `+touchLayout()
     this.chart=new Chart()
     this.drawMap=compass($('map'),this.chart)
+    this.markers=new PlayerMarkers(hud,$('driverRadar'))
     this.redline=7850
     this.showTime=0;this.nextMap=0
     this.announce=''
@@ -115,19 +118,22 @@ export class HUD{
     const dest=Math.min(LENGTH,(section+1)*STAGE)
     const v=s.kmh*(this.imperial?.621371:1)
     const racing=s.competing&&s.race
-    if(this.current!==section||this.mode!==s.mode){
-      this.current=section;this.mode=s.mode
+    const online=s.pair?.race,me=online?.rows.find(r=>r.seat===s.pair.seat)
+    const mode=s.mode+(online?'-online-race':'')
+    if(this.current!==section||this.mode!==mode){
+      this.current=section;this.mode=mode
       text($('place'),sections[section].name)
       text($('next'),sections[section+1]?.name||finishName)
-      $('timer').hidden=!(s.racing||racing)
-      $('standing').hidden=!racing
-      text($('discipline'),racing?'Road race':'Time trial')
-      this.root.classList.toggle('inEvent',!!(racing||s.racing))
+      $('timer').hidden=!(s.racing||racing||online)
+      $('standing').hidden=!(racing||online)
+      text($('discipline'),online?'Multiplayer race':racing?'Road race':'Time trial')
+      this.root.classList.toggle('inEvent',!!(racing||s.racing||online))
       this.nextMap=0
     }
     this.root.classList.toggle('rolling',s.started)
     this.expire(now)
     if(now>=this.nextMap){
+      this.markers.update(s,this.imperial)
       // The Corsa and Falco show the route on their passenger-side
       // display. Keep the HUD map on the classic car and on narrow views
       // where the in-dash display is outside the camera's field of view.
@@ -139,7 +145,14 @@ export class HUD{
       $('progress').style.transform='scaleX('+clamp((s.d-section*STAGE)/STAGE,.01,1)+')'
       if(!$('fps').hidden)text($('fps'),fps>0?Math.round(fps)+' FPS':'— FPS')
     }
-    if(racing){
+    if(online&&me){
+      text($('chrono'),me.status==='dnf'?'DNF':timeStr(me.finishTime??s.pair.raceElapsed??0))
+      text($('rank'),me.status==='dnf'?'—':String(me.place))
+      text($('field'),'/ '+online.rows.length)
+      $('rival').classList.toggle('ahead',me.place===1)
+      text($('rival'),me.status==='finished'?'Finished':me.status==='dnf'?me.reason:'Checkpoint '+me.checkpoint+' / '+online.checkpoints.length)
+      text($('penalty'),'')
+    }else if(racing){
       text($('chrono'),timeStr(s.timing))
       const first=racing.place===1,gap=first?racing.behind:racing.ahead
       text($('rank'),String(racing.place))

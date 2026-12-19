@@ -15,6 +15,9 @@ import {profiles} from '../src/fidelity.js'
 import {WorkTimer} from '../src/driving-resolution.js'
 import {cartography} from '../src/chart.js'
 import {Trial} from '../src/trial.js'
+import {RoomDuo} from '../src/room-duo.js'
+import {RoadGroup} from '../src/road-group.js'
+import {RoomRace} from '../src/room-race.js'
 import {loadFunivia} from '../src/funivia.js'
 import {loadVillages} from '../src/villages.js'
 import {TextureLoader,Texture} from 'three'
@@ -82,6 +85,43 @@ function uniqueIds(){
   assert.equal(ids.length,new Set(ids).size)
 }
 const key=(code,kind='keydown',repeat=false)=>listeners.get(kind)({code,repeat,preventDefault:empty})
+
+test('Multiplayer race HUD, standings, retirement and lobby return use the shared results',async()=>{
+  const a=app(),s=a.state
+  const players=[0,1].map(seat=>({seat,id:'p'+seat,car:0,online:true,ready:true,ws:{}}))
+  a.duo=new RoomDuo(a,true)
+  a.duo.link={seat:0,host:true,players,clock:12000,start:10000,linked:true,code:'ABCDEFGHJKLM',
+    setup:{mode:'race',sector:0},identity:{code:'ABCDEFGHJKLM',key:'test',seat:0}}
+  s.pair=new RoadGroup(0,players);s.pair.racing=true;s.reset(24,'pair')
+  const race=new RoomRace(players,10000)
+  const apply=()=>{a.duo.link.race=race.snapshot(players);a.duo.raceChanged(a.duo.link.race)}
+  apply();a.duo.tickGate();a.hud.update(s,10000,60)
+  assert.equal(by('discipline').textContent,'Multiplayer race')
+  assert.equal(by('rank').textContent,'1')
+  assert.equal(by('field').textContent,'/ 2')
+  assert.equal(by('chrono').textContent,'00:02.000')
+  a.menu.show('pause')
+  assert.ok(document.querySelector('[data-action="duo-standings"]'))
+  assert.equal(document.querySelector('[data-action="duo-regroup"]'),null)
+  const before=s.d;await a.duo.act('regroup');assert.equal(s.d,before)
+  await a.duo.act('standings')
+  assert.match(by('roomRaceBoard').textContent,/0 \/ 6/)
+  race.retire(0);apply()
+  assert.equal(s.finished,true)
+  assert.match(by('roomRaceBoard').textContent,/DNF/)
+  race.retire(1);apply()
+  assert.ok(document.querySelector('[data-action="duo-rematch"]'))
+  a.duo.link.request=async op=>{
+    assert.equal(op,'rematch')
+    a.duo.link.start=0;a.duo.link.race=null
+    a.duo.link.players=players.map(p=>({...p,ready:false}))
+    a.duo.returnToLobby()
+  }
+  await a.duo.act('rematch')
+  assert.equal(a.menu.page,'lobby');assert.equal(s.pair,null)
+  assert.equal(document.querySelector('[data-action="duo-ready"]').disabled,false)
+  assert.equal(document.querySelector('[data-action="duo-admit"]').disabled,true)
+})
 
 test('The shoreline and every contour are finite, connected and continuous at all 300 survey boundaries',()=>{
   let end

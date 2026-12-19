@@ -1,0 +1,11 @@
+.driverNameInput{width:100%;padding:11px 13px;border:1px solid #ffffff40;border-radius:5px;background:#07101899;color:#fff;font:inherit;user-select:text}
+.driverNameInput:focus{outline:2px solid #ffca60;outline-offset:2px}
+.driverIdentity{border-left:3px solid var(--driver-color);padding-left:7px;overflow-wrap:anywhere}
+.driverRadar{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:5px;max-width:285px;font-size:12px;line-height:1.2}
+.driverRadar li{display:flex;align-items:baseline;gap:10px;border-left:3px solid var(--driver-color);padding:4px 8px;background:#081019ba;border-radius:0 3px 3px 0}
+.driverRadar strong{font-weight:600;min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.driverRadar span{color:#e0e7eb;margin-left:auto;font-variant-numeric:tabular-nums;font-size:11px;white-space:nowrap}
+.driverRadar .stale{opacity:.6}
+.driverTags{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.driverTag{position:absolute;transform:translate(-50%,-100%);max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:2px solid var(--driver-color);border-radius:4px;background:#071019d9;color:#fff;padding:5px 9px;font-size:12px;font-weight:600;line-height:1.2;box-shadow:0 2px 8px #0005}
+@media(max-width:700px),(max-height:550px){.driverRadar{max-width:230px;font-size:10px;gap:2px;margin-top:6px}.driverRadar li{padding:3px 5px;gap:6px}.driverRadar strong{max-width:110px}.driverRadar span{font-size:9px}.driverTag{font-size:10px;max-width:145px}}

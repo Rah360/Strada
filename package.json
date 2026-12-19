@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "qrcode-generator": "2.0.4",
-    "three": "0.180.0"
+    "three": "0.180.0",
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "linkedom": "0.18.15",

@@ -114,7 +114,7 @@ export class Renderer {
     this.view=profiles[0]
     this.data={}
     this.garage=new Map()
-    this.partners=new Map()
+    this.partners=new WeakMap()
     this.models=new Map()
     this.position=0
     this.lens=new PhotoLens()
@@ -383,13 +383,13 @@ export class Renderer {
       }
       return null
     }
-    if(!this.partners.has(id)){
+    if(!this.partners.has(t)){
       const own={...this.u,playerPos:{value:new V()},playerDir:{value:new V(0,0,-1)},odometer:{value:t.d}}
       const car=new Motor(this.data[id],own,common,t.tint,this.data[0])
       car.params.surfaceTag.value=.78
-      this.partners.set(id,car)
+      this.partners.set(t,car)
     }
-    return this.partners.get(id)
+    return this.partners.get(t)
   }
   updateTraffic(s,orbit,shutter=false){
     const cars=this.trafficPool,lights=this.u.cars.value,axes=this.u.axes.value

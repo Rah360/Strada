@@ -47,6 +47,33 @@ The invitation lasts 15 minutes. A session expires after two hours from creation
 
 The service stores one room record with hashed credentials, connection times, the four-digit check, encrypted connection offers and each car’s latest snapshot. It keeps no driving history. Leaving removes the record. An expired record is inaccessible and is overwritten by the next room.
 
+### Five-player private rooms (Node preview)
+
+The included Node server also supports private free driving for **two to five players**, with multiple independent rooms. Start it with `npm run build` and `node tools/drive-preview.mjs`, then open the printed host link. It includes `?players=5`, which selects the group lobby. For friends on other computers, use the HTTPS tunnel instructions below.
+
+1. Choose your car and starting region, then select **Create invitation**.
+2. Share the generated invite link with up to four friends. Everyone chooses a car before joining. Possession of the invitation grants entry; there is no four-digit approval step in group mode.
+3. Every driver, including the host, selects **Ready**. The host selects **Start together** once at least two drivers are ready and everyone in the lobby is connected and ready.
+4. The room locks to new arrivals once started. Existing drivers can reconnect or reload the same tab. A guest can leave without ending the drive for everyone; the host's **End for everyone** closes the room.
+
+Enter **Your name** before creating or joining a room. Names are optional, limited to 20 characters, and remembered in that browser. Each driver keeps a colored player number alongside their name, so identical names are still distinguishable. Names remain attached to reconnecting seats and race results.
+
+While driving, labels identify nearby visible cars. The HUD lists the other drivers with distance ahead or behind, alongside, paused, recovering or reconnecting status. Distances follow the road and use your selected units. Matching colored numbers identify drivers on the minimap. Car labels disappear outside the camera view, in menus and in photos; the distance list still identifies drivers outside the view.
+
+Group rooms share weather and lighting, synchronize four remote cars including same-model cars, and exchange pair-specific collision reactions. Pausing parks only your car. Each driver simulates their own vehicle; this is intended for friends, not competitive play with server-validated physics. Performance depends on rendering up to four nearby detailed cars and on the hosting computer's connection.
+
+#### Multiplayer races
+
+Before creating an invitation, set **Mode → Race**. The race runs from Lago di Sera to Punta Stella (24 km), with six checkpoints at the region boundaries and finish. Cars start on a staggered grid. Everyone selects **Ready**, then the host selects **Start together** for the shared countdown.
+
+The HUD shows position, elapsed race time and checkpoint progress. **Pause → Race standings** shows the whole field. The server tracks route progress and finish times; pauses, photo mode, repairs and reconnects do not stop the race clock. Cruise and regroup are disabled. Repairs keep you at or behind your current position. Finish results remain fixed while other drivers continue. **Retire from race** records a DNF; leaving or exceeding the two-minute reconnection window also records a DNF. Implausible route jumps cannot complete the race and are marked DNF.
+
+Once everyone finishes or retires, the host can choose **Back to lobby** for another race. Readiness resets, and drivers can leave or new drivers can join before the next start. Finish timing uses the server's receipt of car updates, so network latency can affect close finishes. Physics remain client-simulated; this is private racing with friends, not a competitive anti-cheat service. AI opponents and time trials remain separate solo modes.
+
+This mode uses same-origin WebSockets at `/api/rooms`, implemented by `server/rooms.js` and attached by the Node preview. It does **not** run on the existing D1-only Worker or a static host. The original two-player Worker/WebRTC mode remains available without `?players=5`. Group membership and snapshots are in memory: restarting the Node server clears every room and regenerates the temporary host pass. An unstarted room lasts 15 minutes; a started room expires two hours after creation. Disconnected seats are reserved for two minutes. If the host does not reconnect within that window, the room ends.
+
+For a development restart that preserves the host launcher, set `STRADA_PREVIEW_HOST` to the existing host pass in the server process environment. Keep it private. Rooms and invitations still reset; only the host's ability to create a new room is preserved.
+
 ### Garage
 
 | Verona | Engine | Character |
@@ -112,6 +139,8 @@ node tools/drive-preview.mjs
 ```
 
 Open the temporary host URL printed in your terminal, then use a second browser profile for the invitation. The preview listens on the loopback interface and uses an in-memory SQLite database. Closing it clears test credentials. The checks below each start an isolated preview with disposable credentials. Run them one at a time after the build with Chrome installed. The interface and two-driver checks use hardware-accelerated WebGL.
+
+To test with friends on other computers, install `cloudflared` and run `cloudflared tunnel --url http://127.0.0.1:5194` in one terminal. Copy the HTTPS origin it prints, then run `PUBLIC_ORIGIN=https://your-tunnel.trycloudflare.com node tools/drive-preview.mjs` in another terminal (replace the example origin; omit the trailing slash). Open the full host URL printed by the preview, choose **Create invitation**, and share only the invitation with your friends. Keep both processes running and the host computer awake. Stopping the tunnel ends public access; restarting the preview clears the rooms and generates a new host pass. Set `PORT` to use a port other than 5194 and point the tunnel at the same port.
 
 ```sh
 # Seat admission, third-player rejection, network interruption and recovery

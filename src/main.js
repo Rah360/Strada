@@ -18,6 +18,7 @@ import {Input} from './input.js'
 import {HUD} from './hud.js'
 import {Menu} from './menu.js'
 import {Duo} from './duo.js'
+import {RoomDuo} from './room-duo.js'
 import {AudioDirector,tracks} from './audio.js'
 
 const params=new URLSearchParams(location.search)
@@ -71,7 +72,7 @@ export class Strada {
     }
     this.input=new Input(this)
     this.menu=new Menu(this)
-    this.duo=new Duo(this,staging)
+    this.duo=new (params.get('players')==='5'?RoomDuo:Duo)(this,staging)
     this.hideHud=false
     this.record=false
     this.fps=0
@@ -316,7 +317,7 @@ export class Strada {
     if(name==='recover')s.recover()
     if(name==='upshift'||name==='downshift')s.paddle(name==='upshift'?1:-1)
     if(name==='pilot'){
-      if(s.competing)this.hud.toast('Cruise is off during races')
+      if(s.competing||s.pair?.racing)this.hud.toast('Cruise is off during races')
       else if(s.racing)this.hud.toast('Cruise is off during time trials')
       else s.toggleCruise()
     }
@@ -357,9 +358,9 @@ export class Strada {
     }
     if(type==='shiftLimit')hud.toast('Too fast for that gear',1.18)
     if(type==='pilot')this.audio.cue(data?'confirm':'back')
-    if(type==='split')hud.toast(this.sectors.notice(s,this.trial,this.prefs.rival),3)
+    if(type==='split'&&!s.pair?.racing)hud.toast(this.sectors.notice(s,this.trial,this.prefs.rival),3)
     if(type==='finish'){
-      if(s.pair){this.menu.show('duoFinish');return}
+      if(s.pair){if(s.pair.racing)this.duo.finishRace();else this.menu.show('duoFinish');return}
       if(s.racing&&s.valid&&(!this.prefs.best||s.timing<this.prefs.best)){
         this.record=true;this.prefs.best=s.timing;this.save()
       }
@@ -454,6 +455,7 @@ export class Strada {
     const measure=!still&&this.prefs.dynamic&&this.workTimer.begin()
     try{g.draw(s,s.time,this.menu.page?this.menu.orbit:null,still)}
     finally{if(measure)this.workTimer.end()}
+    if(!this.hud.root.hidden)this.hud.markers.project(s,g)
   }
 }
 
