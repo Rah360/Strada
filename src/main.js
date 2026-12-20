@@ -15,6 +15,7 @@ import {Drive,TICK} from './drive.js'
 import {lineup,colours,paint} from './motor.js'
 import {clamp,tunnelShade,sections} from './route.js'
 import {Input} from './input.js'
+import {HeadlessClient} from './headless-client.js'
 import {HUD} from './hud.js'
 import {Menu} from './menu.js'
 import {Duo} from './duo.js'
@@ -23,6 +24,7 @@ import {AudioDirector,tracks} from './audio.js'
 
 const params=new URLSearchParams(location.search)
 const staging=params.get('test')==='1'
+const headless=params.get('headless')==='1'
 const canvas=document.getElementById('world')
 const loader=document.getElementById('load')
 const saveKey='strada-passo-sera-1'
@@ -72,7 +74,8 @@ export class Strada {
     }
     this.input=new Input(this)
     this.menu=new Menu(this)
-    this.duo=new (params.get('players')==='5'?RoomDuo:Duo)(this,staging)
+    this.duo=new (!headless&&params.get('players')==='5'?RoomDuo:Duo)(this,staging||headless)
+    if(headless)this.headless=new HeadlessClient(this,params.get('ws')||undefined)
     this.hideHud=false
     this.record=false
     this.fps=0
@@ -300,6 +303,7 @@ export class Strada {
   action(name){
     if(!this.ready||this.menu.page)return
     const s=this.state,p=this.prefs
+    if(this.headless?.action(name))return
     if(name==='pause'||name==='photo'){
       this.audio.cue('confirm')
       this.menu.show(name)
@@ -404,7 +408,7 @@ export class Strada {
     const input=this.input.read()
     if(s.pair)this.duo.tickGate()
     if(g.look.update(input,seconds,!!this.menu.page,this.reducedMotion.matches))this.invalidate()
-    const parked=!s.pair&&!s.time&&!s.started&&!s.autopilot&&s.rain<.01&&
+    const parked=!this.headless&&!s.pair&&!s.time&&!s.started&&!s.autopilot&&s.rain<.01&&
       !input.brake&&!input.hand&&!input.throttle&&!input.turn
     const still=!!this.menu.page||parked||this.duo.locked
     if(this.still!==still){
@@ -415,8 +419,8 @@ export class Strada {
       this.quality()
     }
     if(!still){
-      this.step+=clamp(seconds,0,.1)
-      while(this.step>=TICK&&!s.finished){
+      if(!this.headless)this.step+=clamp(seconds,0,.1)
+      while(!this.headless&&this.step>=TICK&&!s.finished){
         const budget=TICK/impactRate(s)
         if(this.step<budget)break
         this.step-=budget

@@ -129,7 +129,7 @@ export function attachAero(car,sharedLayout){
     if(ride && Number.isFinite(ride.wingStroke)&&Number.isFinite(ride.wingBrake)){
       // The physics integrator runs faster than the displayed frames.
       // Both the air load and linkage use this exact actuator state.
-      ride.wingTravel=travel
+      ride.wingTravel=state.headless?1:travel
       poseWing(pose,pins,ride.wingStroke*travel,ride.wingBrake*travel)
       return
     }

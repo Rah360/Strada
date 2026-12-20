@@ -187,13 +187,15 @@ function solve(a,b,{nx,ny,depth,x,y},railSide,rails,station){
     apply(b,bx,by,jx,jy)
     // A racing driver keeps driving through a light bumper rub. Restarting
     // a full brake reaction at every tiny contact pins both cars together.
-    if(b.s.ride){
+    if(b.isPlayer){
+      // Full players receive their reaction through notifyContact below.
+    }else if(b.s.ride){
       b.s.delay=max(b.s.delay,1.14*smooth(2.65,13.2,otherDeltaV))
     }else{
       b.s.delay=max(b.s.delay,clamp(otherDeltaV*.059,.21,1.72))
       b.s.brake=1
     }
-    if(otherDeltaV>=WRECK_DELTA_V)b.s.wrecked=true
+    if(!b.isPlayer&&otherDeltaV>=WRECK_DELTA_V)b.s.wrecked=true
   }
   if(rails&&railSide)rails.strike(station,railSide,deltaV,speed,scrape,a.s.railPaint)
   if(!a.isPlayer){
@@ -212,6 +214,22 @@ function solve(a,b,{nx,ny,depth,x,y},railSide,rails,station){
         otherPoint:first.point,otherGrid:a.s.grid,critical:otherDeltaV>=WRECK_DELTA_V}
     }
     return
+  }
+  if(b?.isPlayer){
+    const dx=nx*depth*.5,dy=ny*depth*.5
+    const first=local(a,x+dx,y+dy,nx,ny),second=local(b,bx-dx,by-dy,-nx,-ny)
+    const s=b.s
+    if(scrape)s.scrape=max(s.scrape,clamp(abs(speedTangent)*.046,0,1))
+    const fresh=!s.contact||s.contact.other!==a.s
+    if(otherDeltaV>=.145||(scrape&&fresh))s.notifyContact({
+      ...second,force:clamp(.065+otherDeltaV/12.3,.065,1),
+      side:abs(second.normal[0])>.34?sign(second.normal[0]):sign(second.point[0])||1,
+      traffic:true,energyJ:max(0,energyBefore-kinetic(a)-kinetic(b)),
+      normalImpulse:impulse,tangentImpulse:friction,slipSpeed:speedTangent,
+      speed:b.c*b.vx+b.r*b.vy,deltaV:otherDeltaV,other:a.s,
+      otherPoint:first.point,otherNormal:first.normal,otherDeltaV:deltaV,scrape,closing,
+      critical:otherDeltaV>=WRECK_DELTA_V&&!s.wrecked
+    })
   }
   const s=a.s
   if(scrape)s.scrape=max(s.scrape,clamp(abs(speedTangent)*.046,0,1))
@@ -300,4 +318,13 @@ export function barrierContact(s,isPlayer=true,rails=s.rails){
   const at=heading(along)+side*Math.atan(slope)
   const nx=-sin(at)*side,ny=cos(at)*side
   solve(a,null,{nx,ny,depth:depth/hypot(1,slope),x:dx*f-dy*l,y:dy*f+dx*l},side,rails,along)
+}
+
+// Canonical geometry ordering makes tied separating axes independent of caller order.
+export function playerContact(first,second){
+  if(abs(first.d-second.d)>5.49||abs(first.l-second.l)>5.07)return
+  const ordered=first.d<second.d||(first.d===second.d&&first.l<=second.l)
+  const a=proxy(ordered?first:second,true),b=proxy(ordered?second:first,true)
+  const hit=faceContact(a,b)
+  if(hit)solve(a,b,hit,0)
 }

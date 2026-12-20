@@ -1,3 +1,4 @@
+import {HeadlessClient} from './headless-client.js'
 import {Duo,restorePosition} from './duo.js'
 import {RoomLink} from './room-link.js'
 import {RoadGroup} from './road-group.js'
@@ -11,7 +12,7 @@ import {cleanPlayerName,playerLabel,escapeText,playerColors} from './player-iden
 
 const store='strada-room-v1'
 const button=(action,label,art='duo',disabled=false)=>'<button data-action="duo-'+action+'" class="row duplex"'+(disabled?' disabled':'')+'>'+icon(art)+'<span>'+label+'</span></button>'
-const errors={full:'This room already has five drivers.',closed:'This room is closed or has already started.',
+const errors={full:'This room is full.',closed:'This room is closed or has already started.',
   away:'At least two drivers must be connected and everyone must be ready.',busy:'The server is full. Try again later.',
   request:'Check the invitation and try again.',network:'Could not reach the room. Check your connection.'}
 function save(value){try{if(value)sessionStorage.setItem(store,JSON.stringify(value));else sessionStorage.removeItem(store)}catch{}}
@@ -20,6 +21,8 @@ export class RoomDuo extends Duo{
     super(app,staging)
     this.group=true;this.resume=null
     this.mode=new URLSearchParams(location.search).get('race')==='1'?'race':'drive'
+    this.authoritative=new URLSearchParams(location.search).get('auth')==='1'
+    if(this.authoritative)this.mode='race'
     this.playerName=''
     try{this.playerName=cleanPlayerName(localStorage.getItem('strada-player-name-v1'))}catch{}
     if(!this.online)return
@@ -28,7 +31,7 @@ export class RoomDuo extends Duo{
       if(data&&validTicket(data.key)&&normalizeCode(data.code)&&Number.isInteger(data.seat)&&data.seat>=0&&data.seat<5)this.resume=data
     }catch{}
   }
-  get invitation(){return location.origin+location.pathname+'?players=5#join='+this.link.code}
+  get invitation(){return location.origin+location.pathname+'?players=5'+(this.authoritative?'&auth=1':'')+'#join='+this.link.code}
   refresh(force=false){
     const roster=JSON.stringify(this.link?.players)
     if(roster!==this.lastRoster){force=true;this.lastRoster=roster}
@@ -45,6 +48,7 @@ export class RoomDuo extends Duo{
     const a=this.app,p=a.prefs
     const identity=op==='resume'?this.resume:op==='join'?{code:this.code}:{}
     const link=this.link=new RoomLink(identity,{
+      snapshot:msg=>this.adapter?.socket.onmessage?.({data:JSON.stringify(msg)}),
       frame:clock=>this.link===link?a.state.pair?.frame(a.state,p,clock,!!a.menu.page||document.hidden):null,
       receive:(data,clock)=>this.link===link&&a.state.pair?.receive(data,clock),
       roster:players=>{if(this.link===link)a.state.pair?.roster(players)},
@@ -55,7 +59,7 @@ export class RoomDuo extends Duo{
     })
     this.refresh(true)
     try{
-      await link.begin(op,{car:p.car,name:this.playerName,...(op==='create'?{host:this.host,setup:{sector:this.sector,weather:p.weather,sky:p.sky,car:p.car,mode:this.mode}}:{})})
+      await link.begin(op,{car:p.car,name:this.playerName,...(op==='create'?{host:this.host,setup:{sector:this.sector,weather:p.weather,sky:p.sky,car:p.car,mode:this.mode,...(this.authoritative?{authority:'server'}:{})}}:{})})
       if(this.link!==link)return
       this.resume=link.identity;save(this.resume)
     }catch(e){
@@ -76,6 +80,19 @@ export class RoomDuo extends Duo{
     a.clearInput();a.restart(station,'pair')
     s.l=prev?clamp(prev.l,-2.85,2.85):racing?grid.l:l.seat%2?1.68:-1.68
     this.locked=true;this.notice='';this.code=''
+    if(row.setup.authority==='server'){
+      this.authoritative=true
+      class Transport{
+        get readyState(){return l.ws?.readyState}
+        get bufferedAmount(){return l.ws?.bufferedAmount||0}
+        send(data){l.send(JSON.parse(data))}
+        close(){}
+      }
+      this.adapter?.close()
+      this.adapter=a.headless=new HeadlessClient(a,'',Transport)
+      this.adapter.roomLink=l
+      this.adapter.seq=(row.receivedSeq??-1)+1
+    }
     this.tickGate();a.audio.cue('confirm')
   }
   get racing(){return this.link?.setup?.mode==='race'&&!!this.link?.start}
@@ -114,7 +131,13 @@ export class RoomDuo extends Duo{
     this.link?.wake()
     this.app.menu.show('roomStandings')
   }
+  stopAdapter(){
+    this.adapter?.close();this.adapter=null
+    if(this.authoritative){this.app.headless=null;this.app.state.headless=false}
+  }
+  ended(reason){this.stopAdapter();return super.ended(reason)}
   returnToLobby(){
+    this.stopAdapter()
     const a=this.app
     this.locked=false;this.racePhase='';this.mode='race';this.notice=''
     this.resume=this.link.identity;save(this.resume)
@@ -171,6 +194,7 @@ export class RoomDuo extends Duo{
     input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();input.blur()}})
   }
   async act(name,step){
+    if(name==='mode'&&this.authoritative)return
     if(name==='mode'&&!this.link){this.mode=this.mode==='race'?'drive':'race';this.refresh(true);return}
     if(name==='sector'&&this.mode==='race')return
     if(name==='regroup'&&this.racing){this.app.hud.toast('Regroup is off during races');return}
@@ -214,7 +238,7 @@ export class RoomDuo extends Duo{
     }
     const me=l.players.find(p=>p.seat===l.seat)
     const canStart=l.players.length>=2&&l.players.every(p=>p.ready&&p.online)
-    let body='<p class="driveLead">'+l.players.length+' / 5 drivers · '+(l.setup.mode==='race'?'Race · 24 km':sections[l.setup.sector].name)+'</p>'+
+    let body='<p class="driveLead">'+l.players.length+' / '+5+' drivers · '+(l.setup.mode==='race'?'Race · 24 km':sections[l.setup.sector].name)+'</p>'+
       (l.setup.mode==='race'?'<p class="driveNote">Lago di Sera → Punta Stella. Pass all six checkpoints. Pauses and repairs do not stop the clock. No regroup or cruise.</p>':'')+
       '<span class="driveTag">Invitation code</span><strong class="roomCode">'+roomText(l.code)+'</strong>'+
       '<p class="driveNote"><span id="expiry"></span> left to start</p>'+button('copy','Copy invite link','duoCopy')+

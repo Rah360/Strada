@@ -48,6 +48,7 @@ export class RoomLink{
           clearTimeout(pending.timer);this.pending.delete(msg.reply)
           if(msg.type==='error')pending.reject(Error(msg.error));else pending.resolve(msg)
         }
+        if(msg.type==='snapshot'){this.hooks.snapshot?.(msg);this.race=msg.race;this.hooks.race?.(msg.race)}
         if(msg.type==='state')this.process(msg)
         if(msg.type==='race'){this.race=msg.race;this.hooks.race?.(msg.race)}
         if(msg.type==='frame'&&this.hooks.receive?.({seat:msg.seat,frame:msg.frame},this.clock))this.lastFrame=performance.now()
@@ -103,7 +104,7 @@ export class RoomLink{
     })
   }
   transmit(){
-    if(!this.start||!this.running)return
+    if(!this.start||!this.running||this.setup?.authority==='server')return
     const frame=this.hooks.frame?.(this.clock)
     if(frame)this.send({op:'frame',...frame})
   }

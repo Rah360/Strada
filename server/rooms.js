@@ -1,7 +1,12 @@
 import {WebSocketServer,WebSocket} from 'ws'
 import {createHash,randomBytes} from 'node:crypto'
 import {readFrame} from '../src/road-pair.js'
-import {RoomRace} from '../src/room-race.js'
+import {RoomWorld} from '../src/headless-world.js'
+import {createAccumulator} from '../src/headless-car.js'
+import {serializeCarState} from '../src/headless-state.js'
+import {snapshotFields} from '../src/headless-client.js'
+import {validate} from '../src/headless-input.js'
+import {RoomRace,raceGridPosition} from '../src/room-race.js'
 import {playerName} from '../src/player-identity.js'
 
 const token=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s)
@@ -11,9 +16,62 @@ const index=(n,max)=>Number.isInteger(n)&&n>=0&&n<max
 const grace=120000,waiting=900000,lifetime=7200000
 
 // Ephemeral private rooms. The server owns membership, readiness and time;
-// each driver simulates their own car. Lower seats solve each contact pair.
+// Relay drivers own physics; opt-in authoritative rooms use one server world.
 export function attachRooms(server,{origin,host,now=Date.now}){
   const rooms=new Map(),wss=new WebSocketServer({noServer:true,maxPayload:12288,perMessageDeflate:false})
+  function beginWorld(room){
+    room.world=new RoomWorld({seats:[...room.players.keys()]})
+    room.loop=createAccumulator({now});room.raceTicks=0;room.eventId=0;room.events=[]
+    for(const p of room.players.values()){
+      const car=room.world.cars.find(c=>c.seat===p.seat)
+      car.carId=p.car;car.reset(raceGridPosition(p.seat).d,'drive')
+      Object.assign(car,raceGridPosition(p.seat),{tint:p.seat,weather:room.setup.weather,autopilot:false})
+      car.event=(type,data)=>{
+        if(!['impact','blowout','recover','shift'].includes(type))return
+        const payload=data&&typeof data==='object'?Object.fromEntries(Object.entries(data).filter(([k])=>k!=='other')):data
+        room.events.push({eventId:++room.eventId,seat:p.seat,type,data:payload})
+        if(room.events.length>256)room.events.shift()
+      }
+      Object.assign(p,{pending:[],receivedSeq:-1,lastAckSeq:-1,appliedTick:null,receivedAt:-Infinity,eventCursor:0,held:{},paused:false})
+    }
+  }
+  function advance(){
+    for(const room of rooms.values())if(room.world)room.loop.advance((tick,step)=>{
+      if(now()<room.start)return
+      room.raceTicks++
+      const inputs=room.world.cars.map(car=>{
+        const p=room.players.get(car.seat)
+        if(!p)return {throttle:0,brake:.2,turn:0,hand:0}
+        const next=p.pending.shift()
+        if(next){
+          p.held=next.input;p.receivedAt=next.at;p.lastAckSeq=next.input.seq;p.appliedTick=tick
+          if(p.ws&&!p.paused&&now()-next.at<250){
+            if(next.input.recover){car.recover();car.l=raceGridPosition(p.seat).l}
+            if(next.input.gearShift){car.manual=true;car.started=true;car.paddle(next.input.gearShift)}
+          }
+        }
+        return !p.ws||p.paused||now()-p.receivedAt>=250||room.race?.entries.get(p.seat)?.status!=='racing'
+          ?{throttle:0,brake:.2,turn:0,hand:0}:p.held
+      })
+      room.world.tick(inputs,step)
+      // Finish timing uses simulated elapsed seconds, excluding countdown.
+      for(const car of room.world.cars)room.race.update(car.seat,car,room.start+room.raceTicks*step*1000)
+    })
+  }
+  function snapshots(){
+    for(const room of rooms.values())if(room.world){
+      const visual=car=>({...Object.fromEntries(['seat',...snapshotFields].map(k=>[k,car[k]])),driverName:room.players.get(car.seat)?.name})
+      for(const p of room.players.values())if(p.ws){
+        send(p.ws,{type:'snapshot',tick:room.loop.tick,seat:p.seat,receivedSeq:p.receivedSeq,lastAckSeq:p.lastAckSeq,appliedTick:p.appliedTick,
+          mine:serializeCarState(room.world.cars.find(c=>c.seat===p.seat)),latestEventId:room.eventId,
+          peers:room.world.cars.filter(c=>c.seat!==p.seat).map(visual),
+          events:room.events.filter(e=>e.seat===p.seat&&e.eventId>p.eventCursor),race:room.race.snapshot([...room.players.values()])})
+        p.eventCursor=room.eventId
+      }
+    }
+  }
+  const physics=setInterval(advance,4),snapshotsTimer=setInterval(snapshots,50)
+  physics.unref();snapshotsTimer.unref()
   function send(ws,data){
     if(ws?.readyState!==WebSocket.OPEN)return
     if(ws.bufferedAmount>262144){ws.terminate();return}
@@ -21,6 +79,7 @@ export function attachRooms(server,{origin,host,now=Date.now}){
   }
   function state(room,seat){
     return {type:'state',seat,code:room.code,now:now(),start:room.start,setup:room.setup,
+      ...(room.world?{receivedSeq:room.players.get(seat)?.receivedSeq??-1}:{}),
       expires:room.opened+(room.start?lifetime:waiting),mine:room.players.get(seat)?.frame??null,
       players:[...room.players.values()].map(p=>({seat:p.seat,id:p.id,name:p.name,car:p.car,ready:p.ready,online:!!p.ws})),
       race:room.race?.snapshot([...room.players.values()])||null}
@@ -32,21 +91,29 @@ export function attachRooms(server,{origin,host,now=Date.now}){
     const race=room.race.snapshot([...room.players.values()])
     for(const p of room.players.values())send(p.ws,{type:'race',race})
   }
+  function resetWorld(room){
+    if(room.world)for(const car of room.world.cars)car.event=()=>{}
+    room.world=null;room.loop=null;room.raceTicks=0;room.events=[];room.eventId=0
+  }
   function closeRoom(room){
     rooms.delete(room.code)
+    resetWorld(room);room.race=null
     for(const p of room.players.values()){
       if(p.ws){send(p.ws,{type:'ended'});p.ws.close(1000);p.ws=null}
+      p.pending=[];p.held={}
     }
+    room.players.clear()
   }
   function sweep(){
     const time=now()
     for(const room of rooms.values()){
       const owner=room.players.get(0)
-      if(time-room.opened>(room.start?lifetime:waiting)||!owner||time-owner.seen>grace){closeRoom(room);continue}
+      if(time-room.opened>(room.start?lifetime:waiting)||!owner||!room.world&&time-owner.seen>grace){closeRoom(room);continue}
       let changed=false
       for(const p of room.players.values()){
         if(p.ws&&time-p.seen>30000){p.ws.terminate();p.ws=null;changed=true}
-        if(p.seat&&time-p.seen>grace){room.race?.retire(p.seat,'Disconnected');room.players.delete(p.seat);changed=true}
+        if(room.world&&time-p.seen>grace){room.race.retire(p.seat,'Disconnected');changed=true}
+        else if(p.seat&&time-p.seen>grace){room.race?.retire(p.seat,'Disconnected');room.players.delete(p.seat);changed=true}
       }
       if(changed)broadcast(room)
     }
@@ -87,7 +154,7 @@ export function attachRooms(server,{origin,host,now=Date.now}){
               s.mode!==undefined&&!['drive','race'].includes(s.mode))throw Error('request')
             if(!room){
               if(rooms.size>=32)throw Error('busy')
-              room={code:msg.code,opened:now(),start:0,setup:{sector:s.mode==='race'?0:s.sector,weather:s.weather,sky:s.sky,motion:2,mode:s.mode||'drive'},players:new Map()}
+              room={code:msg.code,opened:now(),start:0,setup:{sector:s.authority==='server'||s.mode==='race'?0:s.sector,weather:s.weather,sky:s.sky,motion:2,mode:s.authority==='server'?'race':s.mode||'drive',...(s.authority==='server'?{authority:'server'}:{})},players:new Map()}
               rooms.set(msg.code,room)
               room.players.set(0,{seat:0,id:randomBytes(8).toString('hex'),key,name:playerName(msg.name,0),car:s.car,ready:false,seen:now()})
             }else if(room.players.get(0)?.key!==key)throw Error('busy')
@@ -122,7 +189,8 @@ export function attachRooms(server,{origin,host,now=Date.now}){
           if(!room.start){
             if(room.players.size<2||[...room.players.values()].some(p=>!p.ready||!p.ws))throw Error('away')
             room.start=now()+4700
-            if(room.setup.mode==='race')room.race=new RoomRace([...room.players.values()],room.start)
+            if(room.setup.mode==='race')room.race=new RoomRace([...room.players.values()],room.start,{authoritative:room.setup.authority==='server'})
+            if(room.setup.authority==='server')beginWorld(room)
             broadcast(room)
           }
         }else if(msg.op==='retire'){
@@ -130,15 +198,24 @@ export function attachRooms(server,{origin,host,now=Date.now}){
           room.race.retire(player.seat);raceUpdate(room,true)
         }else if(msg.op==='rematch'){
           if(player.seat!==0||!room.race?.snapshot([...room.players.values()]).complete)throw Error('away')
+          resetWorld(room);
           room.start=0;room.race=null;room.opened=now()
-          for(const p of room.players.values()){p.ready=false;p.frame=null;p.stamp=0}
+          for(const p of room.players.values()){p.ready=false;p.frame=null;p.stamp=0;p.pending=[];p.receivedSeq=-1;p.lastAckSeq=-1;p.appliedTick=null;p.eventCursor=0;p.held={};p.paused=false}
           broadcast(room)
         }else if(msg.op==='leave'){
           send(ws,{type:'ok',reply:msg.id})
           if(player.seat===0)closeRoom(room)
           else{room.race?.retire(player.seat,'Left the race');room.players.delete(player.seat);player.ws=null;ws.close(1000);broadcast(room)}
           return
+        }else if(msg.op==='input'){
+          if(!room.world||msg.paused!==undefined&&typeof msg.paused!=='boolean')throw Error('request')
+          const input=validate(msg)
+          if(!input||input.seq<=player.receivedSeq||player.pending.length>=256)throw Error('request')
+          player.receivedSeq=input.seq;player.paused=!!msg.paused
+          player.pending.push({input,at:now()})
+          return
         }else if(msg.op==='frame'){
+          if(room.setup.authority==='server')throw Error('request')
           if(!room.start||!Array.isArray(msg.peers)||msg.peers.length>4)throw Error('request')
           const frame=readFrame(msg.frame)
           if(!frame||frame.id!==player.car||Math.abs(now()-frame.stamp)>8000)throw Error('request')
@@ -163,5 +240,5 @@ export function attachRooms(server,{origin,host,now=Date.now}){
       }
     })
   })
-  return {rooms,sweep,close(){clearInterval(timer);for(const ws of wss.clients)ws.terminate();wss.close();rooms.clear()}}
+  return {rooms,sweep,advance,snapshots,get clients(){return [...wss.clients].filter(ws=>ws.readyState===WebSocket.OPEN).length},close(){clearInterval(physics);clearInterval(snapshotsTimer);clearInterval(timer);for(const room of rooms.values())closeRoom(room);for(const ws of wss.clients)ws.terminate();wss.close()}}
 }

@@ -7,7 +7,8 @@ export const raceGridPosition=seat=>({d:24-Math.floor(seat/2)*8,l:seat%2?1.68:-1
 // Server clock and accepted route progress determine results. Vehicle physics
 // still run on clients; these plausibility checks are not an anti-cheat system.
 export class RoomRace{
-  constructor(players,start){
+  constructor(players,start,{authoritative=false}={}){
+    this.authoritative=authoritative
     this.start=start
     this.entries=new Map(players.map(p=>[p.seat,{seat:p.seat,name:playerName(p.name,p.seat),car:p.car,d:raceGridPosition(p.seat).d,
       checkpoint:0,status:'racing',finishTime:null,reason:'',lastAt:start,life:0}]))
@@ -25,7 +26,7 @@ export class RoomRace{
     const delta=frame.d-row.d
     // Allow short packet bursts and backward recovery, but never a route jump.
     const backwards=frame.life>row.life?90:35
-    if(delta>140*elapsed+35||-delta>140*elapsed+backwards){
+    if(!this.authoritative&&(delta>140*elapsed+35||-delta>140*elapsed+backwards)){
       return this.retire(seat,'Invalid route progress')
     }
     const previous=row.d,previousAt=row.lastAt

@@ -157,6 +157,43 @@ For a separate deployment, serve `dist/` and the Worker in `server/index.js` fro
 
 The shipped Sites deployment uses the same content with an additional lossless geometry packing step. `tools/site-static.mjs` expects a separately initialized Sites checkout. `tools/check-site.mjs` verifies unpacked model and asset hashes against `dist/`. A standard static web server can use the regular `dist/` output directly.
 
+### Run / Deploy for 5-friend playtest
+
+Use Node 22.13+ and run from the repository root:
+
+```sh
+npm ci
+npm run build
+node server/start.js
+```
+
+Open the printed host URL (`?players=5&auth=1#host=…`), create a room, and use **Copy invite link** to invite four friends. Everyone selects **Ready**, then the host selects **Start together**. Share the invite, not the host URL. The dedicated server supports authoritative and relay group rooms; the existing preview remains available for the older two-driver `/api/drive` workflow.
+
+For a temporary public test, start the tunnel in terminal 1:
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:5194
+```
+
+Copy the HTTPS origin printed by cloudflared. Start the server in terminal 2 (stop any local server already on port 5194):
+
+```sh
+PUBLIC_ORIGIN=https://YOUR-TUNNEL.trycloudflare.com node server/start.js
+```
+
+Open the new host URL printed by the server and invite four friends from its lobby. Keep both terminals running. The tunnel URL changes on restart; update `PUBLIC_ORIGIN` accordingly. See [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+
+On a Node host, build `dist/`, then run behind an HTTPS reverse proxy that forwards WebSocket upgrades for `/api/rooms`:
+
+```sh
+HOST=0.0.0.0 PORT=5194 PUBLIC_ORIGIN=https://race.example.com node server/start.js
+curl http://127.0.0.1:5194/api/health
+```
+
+Replace the example origin with your public origin, without a trailing slash. `HOST` defaults to `127.0.0.1`; `PORT` defaults to `5194`. Optionally set `STRADA_HOST_KEY` to a persistent 43-character base64url host pass, generated with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Otherwise startup generates one and prints the host URL. Run one process and have your service manager restart it after a failure. All rooms and results are in memory and disappear on restart, even with a persistent host pass.
+
+`GET /api/health` returns `{ ok, rooms, clients, uptimeSeconds }`. `clients` counts open room WebSocket connections, including connections awaiting admission. Closing or expiring a room releases its world and event history. The simulation uses 120 Hz physics and 20 Hz snapshots; pauses and disconnects do not stop the race, and the disconnect grace period is two minutes.
+
 ### Editing the world
 
 - `art/Verona.blend` contains the three player cars. `art/Lampglass.blend` holds the lamp optics. `art/Cockpits.blend` contains the three interiors. The corresponding Python scripts construct meshes in metres. Blender 5.2 was used to generate them.
